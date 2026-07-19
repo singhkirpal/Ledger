@@ -83,6 +83,26 @@
 
   .rule{ border:none; border-top:1px solid var(--line); margin:14px 0; }
 
+  .month-nav{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-top:14px;
+  }
+  .month-nav button{
+    width:32px; height:32px; border:1px solid var(--line); background:rgba(255,255,255,0.3);
+    color:var(--ink); font-family:'Courier Prime',monospace; font-size:14px; font-weight:700;
+    border-radius:50%; cursor:pointer;
+  }
+  .month-nav button:active{ background:var(--ink); color:var(--paper); }
+  .month-nav button:disabled{ opacity:0.3; cursor:default; }
+  .month-nav .label{
+    font-family:'Spectral',Georgia,serif; font-size:15px; font-weight:600; color:var(--ink);
+    text-align:center;
+  }
+  .month-nav .today-link{
+    font-size:9.5px; letter-spacing:1px; text-transform:uppercase; color:var(--ink-soft);
+    text-decoration:underline; display:block; text-align:center; margin-top:2px;
+  }
+
   .stat-row{
     display:flex; justify-content:space-between; gap:8px; margin:14px 0 10px;
   }
@@ -237,6 +257,15 @@
     </div>
   </header>
 
+  <div class="month-nav">
+    <button id="prevMonth" type="button" aria-label="Previous month">‹</button>
+    <div>
+      <div class="label" id="navMonthLabel">Month</div>
+      <button class="today-link" id="jumpToday" type="button" style="display:none">Jump to current month</button>
+    </div>
+    <button id="nextMonth" type="button" aria-label="Next month">›</button>
+  </div>
+
   <div class="stat-row">
     <div class="stat income"><span class="k">Income</span><span class="v" id="statIncome">₹0</span></div>
     <div class="stat expense"><span class="k">Spent</span><span class="v" id="statExpense">₹0</span></div>
@@ -316,6 +345,14 @@
   let entries = [];
   let budgets = {};
   let currentType = 'expense';
+  let viewedMonthKey = new Date().toISOString().slice(0,7);
+
+  function shiftMonth(delta){
+    const [y, m] = viewedMonthKey.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    viewedMonthKey = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    render();
+  }
 
   function loadEntries(){
     try{
@@ -371,10 +408,14 @@
     const stampBalance = document.getElementById('stampBalance');
     stampBalance.textContent = (running < 0 ? '-' : '') + fmt(running);
 
-    const now = new Date();
-    const ym = now.toISOString().slice(0,7);
-    const monthLabel = now.toLocaleDateString('en-IN', {month:'long', year:'numeric'});
+    const ym = viewedMonthKey;
+    const [yy, mm] = ym.split('-').map(Number);
+    const monthLabel = new Date(yy, mm - 1, 1).toLocaleDateString('en-IN', {month:'long', year:'numeric'});
     document.getElementById('budgetMonth').textContent = monthLabel;
+    document.getElementById('navMonthLabel').textContent = monthLabel;
+
+    const realCurrentKey = new Date().toISOString().slice(0,7);
+    document.getElementById('jumpToday').style.display = (ym === realCurrentKey) ? 'none' : 'block';
 
     let mIncome = 0, mExpense = 0, mInvest = 0, totalInvested = 0;
     entries.forEach(e => {
@@ -408,13 +449,16 @@
     const empty = document.getElementById('emptyState');
     list.innerHTML = '';
 
-    if(withBalance.length === 0){
+    const monthEntries = withBalance.filter(e => monthKey(e.date) === ym);
+
+    if(monthEntries.length === 0){
       empty.style.display = 'block';
+      empty.querySelector('.big').textContent = 'No entries this month';
       return;
     }
     empty.style.display = 'none';
 
-    [...withBalance].reverse().forEach(e => {
+    [...monthEntries].reverse().forEach(e => {
       const row = document.createElement('div');
       row.className = 'entry';
       const d = new Date(e.date + 'T00:00:00');
@@ -433,6 +477,10 @@
     list.querySelectorAll('.del').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = Number(btn.dataset.id);
+        const target = entries.find(e => e.id === id);
+        if(!target) return;
+        const label = target.desc + ' (' + fmt(target.amount) + ')';
+        if(!confirm('Delete this entry?\n' + label)) return;
         entries = entries.filter(e => e.id !== id);
         saveEntries();
         render();
@@ -463,7 +511,10 @@
   addToggle.addEventListener('click', () => {
     form.classList.add('open');
     addToggle.style.display = 'none';
-    document.getElementById('fDate').value = new Date().toISOString().slice(0,10);
+    const todayKey = new Date().toISOString().slice(0,7);
+    document.getElementById('fDate').value = (viewedMonthKey === todayKey)
+      ? new Date().toISOString().slice(0,10)
+      : viewedMonthKey + '-01';
   });
   cancelBtn.addEventListener('click', () => {
     form.classList.remove('open');
@@ -482,9 +533,9 @@
   });
 
   document.getElementById('editBudget').addEventListener('click', () => {
-    const now = new Date();
-    const ym = now.toISOString().slice(0,7);
-    const monthLabel = now.toLocaleDateString('en-IN', {month:'long', year:'numeric'});
+    const ym = viewedMonthKey;
+    const [yy, mm] = ym.split('-').map(Number);
+    const monthLabel = new Date(yy, mm - 1, 1).toLocaleDateString('en-IN', {month:'long', year:'numeric'});
     const current = budgets[ym] || 0;
     const input = prompt('Set budget for ' + monthLabel + ' (₹)', current || '');
     if(input === null) return;
@@ -509,6 +560,7 @@
       date, amount, desc, category, type: currentType
     });
     saveEntries();
+    viewedMonthKey = monthKey(date);
 
     // Auto-set budget from salary if no budget set yet for that month
     if(currentType === 'income' && category === 'Salary'){
@@ -525,6 +577,13 @@
     form.classList.remove('open');
     addToggle.style.display = 'block';
     resetToggleUI();
+  });
+
+  document.getElementById('prevMonth').addEventListener('click', () => shiftMonth(-1));
+  document.getElementById('nextMonth').addEventListener('click', () => shiftMonth(1));
+  document.getElementById('jumpToday').addEventListener('click', () => {
+    viewedMonthKey = new Date().toISOString().slice(0,7);
+    render();
   });
 
   loadEntries();
